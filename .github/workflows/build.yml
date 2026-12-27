@@ -55,8 +55,19 @@ jobs:
       - name: Compilar APK
         working-directory: scaffold
         run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+      - name: Renomear APKs com nome bonito
+        run: |
+          cd scaffold/build/app/outputs/flutter-apk
+          ls -la
+          # Celular novo (arm64) sai como AckApp.apk; celular antigo
+          # (armeabi) sai como AckApp-antigo.apk.
+          mv app-arm64-v8a-release.apk AckApp.apk
+          mv app-armeabi-v7a-release.apk AckApp-antigo.apk
+          ls -la AckApp.apk AckApp-antigo.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AckApp-APK
-          path: scaffold/build/app/outputs/flutter-apk/*.apk
+          path: |
+            scaffold/build/app/outputs/flutter-apk/AckApp.apk
+            scaffold/build/app/outputs/flutter-apk/AckApp-antigo.apk
           if-no-files-found: error

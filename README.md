@@ -6,11 +6,20 @@ do bot no proprio aparelho.
 - Detecta se o AckermanBot esta no celular; se nao estiver, mostra o aviso
   pra baixar e os botoes flutuantes do GitHub, do criador e do canal.
 - Com o bot no celular, mostra status da sessao, comandos com busca,
-  configuracao (prefixo, nome do bot e foto do menu), area do dono e
-  verificacao de atualizacao pelo GitHub.
-- Botoes flutuantes do canal e do dono sempre visiveis.
+  configuracao (prefixo, nome do bot e foto do menu) e verificacao de
+  atualizacao pelo GitHub.
+- Botoes flutuantes do canal e da chave de ativacao sempre visiveis: o
+  da chave mostra o aviso pra pedir a chave ao dono e esperar a
+  resposta, com botao direto pro WhatsApp privado dele.
 
-Versao 0.3.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
+Versao 0.5.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
+
+- v0.5.0: area do dono/gerar chave removida do app; no lugar, botao
+  flutuante Chave que mostra o aviso pra pedir a chave de ativacao ao
+  dono, esperar a resposta e chamar ele direto no WhatsApp.
+
+- v0.4.0: o APK sai com nome bonito: AckApp.apk (celular novo) e
+  AckApp-antigo.apk (celular antigo), sem o nome tecnico do Flutter.
 
 - v0.3.0: logo oficial do AckApp (asas e espada azul/roxo) como icone
   do app em todos os tamanhos; o app reconhece a pasta do bot mesmo se

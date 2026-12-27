@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -17,7 +16,6 @@ const String kRepoApi =
 const String kCriadorWhats = 'https://wa.me/559181626178';
 const String kCanalUrl =
     'https://whatsapp.com/channel/0029Vb9Mrr99hXF072USm71Y';
-const String kNumeroCriador = '559181626178';
 
 const Color kAzul = Color(0xFF2E7CF6);
 const Color kRoxo = Color(0xFF8B5CF6);
@@ -95,7 +93,6 @@ class AckApp extends StatelessWidget {
 class BotInfo {
   final Directory pasta;
   final Map<String, String> config;
-  final bool modoDono;
   final bool sessaoRegistrada;
   final DateTime? ultimaAtividade;
   final String versao;
@@ -105,7 +102,6 @@ class BotInfo {
   BotInfo({
     required this.pasta,
     required this.config,
-    required this.modoDono,
     required this.sessaoRegistrada,
     required this.ultimaAtividade,
     required this.versao,
@@ -115,8 +111,6 @@ class BotInfo {
 
   String get nomeBot => config['nomeBot'] ?? 'AckermanBot';
   String get prefixo => config['prefixo'] ?? '+';
-  bool get ehDoCriador =>
-      modoDono || (config['numeroDono'] ?? '') == kNumeroCriador;
 }
 
 const List<String> _pastasCandidatas = [
@@ -178,15 +172,6 @@ Map<String, String> _lerConfig(File arquivo) {
     }
   } catch (_) {}
   return valores;
-}
-
-bool _lerModoDono(File arquivo) {
-  try {
-    return RegExp(r'modoDono\s*:\s*true')
-        .hasMatch(arquivo.readAsStringSync());
-  } catch (_) {
-    return false;
-  }
 }
 
 BotInfo? detectarBot() {
@@ -265,7 +250,6 @@ BotInfo? detectarBot() {
     return BotInfo(
       pasta: pasta,
       config: _lerConfig(configFile),
-      modoDono: _lerModoDono(configFile),
       sessaoRegistrada: registrada,
       ultimaAtividade: atividade,
       versao: versao,
@@ -394,6 +378,34 @@ class _TelaPrincipalState extends State<TelaPrincipal>
     if (!ok) _aviso('Nao deu pra abrir o link.');
   }
 
+  // Botao flutuante da chave: explica pra pedir a chave de ativacao
+  // direto ao dono e esperar a resposta, com botao pro privado dele.
+  Future<void> _mostrarPedidoChave() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Chave de ativacao'),
+        content: const Text(
+          'Va no numero do dono, peca a chave de ativacao do bot e '
+          'espere o dono responder.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fechar'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(context);
+              _abrir(kCriadorWhats);
+            },
+            icon: const Icon(Icons.chat),
+            label: const Text('Chamar o dono no WhatsApp'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bot = _bot;
@@ -408,7 +420,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                     : _telaComBot(bot),
           ),
           // Botoes flutuantes: GitHub so sem o bot no celular;
-          // canal e dono sempre.
+          // canal e chave de ativacao sempre.
           Positioned(
             right: 14,
             bottom: bot == null ? 18 : 92,
@@ -431,10 +443,10 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                 ),
                 const SizedBox(height: 10),
                 _botaoFlutuante(
-                  icone: Icons.person,
-                  rotulo: 'Dono',
+                  icone: Icons.vpn_key,
+                  rotulo: 'Chave',
                   cor: const Color(0xFF25D366),
-                  aoTocar: () => _abrir(kCriadorWhats),
+                  aoTocar: _mostrarPedidoChave,
                 ),
               ],
             ),
@@ -454,9 +466,6 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                     icon: Icon(Icons.terminal), label: 'Comandos'),
                 const NavigationDestination(
                     icon: Icon(Icons.settings), label: 'Config'),
-                if (bot.ehDoCriador)
-                  const NavigationDestination(
-                      icon: Icon(Icons.vpn_key), label: 'Dono'),
                 const NavigationDestination(
                     icon: Icon(Icons.system_update), label: 'Atualizar'),
               ],
@@ -567,7 +576,6 @@ class _TelaPrincipalState extends State<TelaPrincipal>
       _abaInicio(bot),
       _AbaComandos(bot: bot),
       _AbaConfig(bot: bot, aoSalvar: _verificar),
-      if (bot.ehDoCriador) const _AbaDono(),
       _AbaAtualizar(bot: bot),
     ];
     final indice = _aba >= abas.length ? 0 : _aba;
@@ -897,7 +905,7 @@ class _AbaConfigState extends State<_AbaConfig> {
   }
 
   // Troca so o valor do campo no config.js, preservando o resto do
-  // arquivo (ativacao, modoDono e o que mais estiver la).
+  // arquivo (ativacao e o que mais estiver la).
   String _trocarCampo(String texto, String campo, String valor) {
     final limpo = valor.replaceAll("'", '').replaceAll('\\', '');
     final padrao = RegExp(campo + r"""\s*:\s*['"][^'"]*['"]""");
@@ -1010,136 +1018,6 @@ class _AbaConfigState extends State<_AbaConfig> {
           icon: const Icon(Icons.photo_library),
           label: const Text('Trocar foto do menu'),
         ),
-      ],
-    );
-  }
-}
-
-// ---------- Area do dono: chave de ativacao ----------
-// O segredo da chave NAO fica dentro do app: quem baixar o AckApp nao
-// pode gerar chave pra qualquer numero. O dono digita o segredo dele na
-// hora (nao e salvo) e o app calcula a chave igual ao gerador privado.
-
-class _AbaDono extends StatefulWidget {
-  const _AbaDono();
-
-  @override
-  State<_AbaDono> createState() => _AbaDonoState();
-}
-
-class _AbaDonoState extends State<_AbaDono> {
-  final _numero = TextEditingController();
-  final _segredo = TextEditingController();
-  String _chave = '';
-
-  @override
-  void dispose() {
-    _numero.dispose();
-    _segredo.dispose();
-    super.dispose();
-  }
-
-  String _normalizarNumero(String v) {
-    var n = v.replaceAll(RegExp(r'\D'), '');
-    if (n.startsWith('00')) n = n.substring(2);
-    if (n.length == 10 || n.length == 11) n = '55$n';
-    return n;
-  }
-
-  void _gerar() {
-    final numero = _normalizarNumero(_numero.text);
-    if (numero.length < 12 || numero.length > 15) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Numero invalido. Use pais + DDD + numero.')));
-      return;
-    }
-    if (_segredo.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Digite o segredo do gerador pra gerar a chave.')));
-      return;
-    }
-    const alfabeto = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final h = Hmac(sha256, utf8.encode(_segredo.text))
-        .convert(utf8.encode('ackerman-ativacao-v1:$numero'))
-        .bytes;
-    final s = StringBuffer();
-    for (var i = 0; i < 15; i++) {
-      s.write(alfabeto[h[i] % 32]);
-    }
-    final corpo = s.toString();
-    setState(() {
-      _chave =
-          'ACK-${corpo.substring(0, 5)}-${corpo.substring(5, 10)}-${corpo.substring(10, 15)}';
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 18, 84, 24),
-      children: [
-        const Text('Area do dono',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
-        const Text(
-          'Gerar chave de ativacao amarrada ao numero do comprador. O '
-          'segredo nao fica salvo no app.',
-          style: TextStyle(color: kTextoFraco, height: 1.4),
-        ),
-        const SizedBox(height: 18),
-        TextField(
-          controller: _numero,
-          keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Numero do comprador (com DDD)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _segredo,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Segredo do gerador',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: _gerar,
-          icon: const Icon(Icons.vpn_key),
-          label: const Text('Gerar chave'),
-        ),
-        if (_chave.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Card(
-            color: kCartao,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                children: [
-                  SelectableText(_chave,
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(
-                          ClipboardData(text: _chave));
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('Chave copiada')));
-                      }
-                    },
-                    icon: const Icon(Icons.copy),
-                    label: const Text('Copiar chave'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
