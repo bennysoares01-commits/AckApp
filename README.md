@@ -36,3 +36,8 @@ Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
   e de salvar (sem ela o Android negava salvar a configuracao), com
   aviso amigavel e botao pra liberar; notificacao quando sai atualizacao
   nova do bot no GitHub (verificacao ao abrir e periodica, a cada 6h).
+
+## v0.7.0
+- Teclado acompanha o terminal (cabecalho e botoes flutuantes somem com o teclado aberto).
+- Terminal so com Ligar AckermanBot + Nova sessao.
+- DustFiles: botao Instalar abre o instalador direto do app usando o APK nos Downloads.

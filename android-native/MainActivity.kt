@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -190,6 +191,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+
+    // Instala o DustFiles direto do AckApp: procura o APK nos
+    // Downloads (baixado uma vez do GitHub Actions) e abre o
+    // instalador do Android. Sem link publico do DustFiles (repo
+    // na conta suspensa), nao da pra baixar direto da internet.
+    private fun instalarDustFiles(): String {
+        if (Build.VERSION.SDK_INT >= 26 &&
+            !packageManager.canRequestPackageInstalls()) {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")))
+            } catch (_: Exception) {}
+            return "permissao"
+        }
+        val pastas = listOf(
+            "/storage/emulated/0/Download",
+            "/storage/emulated/0/Downloads")
+        var apk: File? = null
+        for (pasta in pastas) {
+            val dir = File(pasta)
+            val achados = dir.listFiles { f ->
+                f.isFile && f.extension.equals("apk", true) &&
+                    f.name.contains("dustfiles", true)
+            }?.sortedByDescending { it.lastModified() }
+            if (!achados.isNullOrEmpty()) { apk = achados.first(); break }
+        }
+        val arquivo = apk ?: return "nao_encontrado"
+        return try {
+            val uri = FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", arquivo)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri,
+                    "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            "ok"
+        } catch (_: Exception) {
+            "erro"
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ackapp/files")
@@ -224,6 +269,9 @@ class MainActivity : FlutterActivity() {
                                 result.success(false)
                             }
                         }
+                    }
+                    "installDustFiles" -> {
+                        result.success(instalarDustFiles())
                     }
                     "requestNotificationPermission" -> {
                         pedirPermissaoNotificacao()

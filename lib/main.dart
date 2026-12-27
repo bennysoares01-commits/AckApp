@@ -443,13 +443,36 @@ class _TelaPrincipalState extends State<TelaPrincipal>
         title: const Text('DustFiles v3.7.0'),
         content: const Text(
           'Gerenciador de arquivos e editor de codigo do Benny, com '
-          'DustRadio e DustMusic. O download do APK fica no GitHub '
-          'Actions do DustFiles, artefato DustFiles-APK '
-          '(app-arm64-v8a-release.apk).'),
+          'DustRadio e DustMusic. Toque em Instalar: se o APK do '
+          'DustFiles ja estiver nos Downloads, o instalador abre '
+          'direto daqui.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Fechar'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(context);
+              _aviso('Procurando o APK do DustFiles...');
+              try {
+                final r = await const MethodChannel('ackapp/files')
+                    .invokeMethod<String>('installDustFiles');
+                if (r == 'ok') {
+                  _aviso('Abrindo o instalador do DustFiles...');
+                } else if (r == 'permissao') {
+                  _aviso('Libere instalar apps pelo AckApp e toque de novo.');
+                } else {
+                  _aviso('APK do DustFiles nao encontrado nos Downloads. '
+                      'Baixe o DustFiles-APK no GitHub Actions uma vez e '
+                      'depois instale direto por aqui.');
+                }
+              } catch (_) {
+                _aviso('Nao deu pra abrir o instalador.');
+              }
+            },
+            icon: const Icon(Icons.install_mobile),
+            label: const Text('Instalar DustFiles'),
           ),
         ],
       ),
@@ -459,7 +482,9 @@ class _TelaPrincipalState extends State<TelaPrincipal>
   @override
   Widget build(BuildContext context) {
     final bot = _bot;
+    final tecladoAberto = MediaQuery.of(context).viewInsets.bottom > 0;
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
           SafeArea(
@@ -471,7 +496,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
           ),
           // Botoes flutuantes: GitHub so sem o bot no celular;
           // canal e chave de ativacao sempre.
-          Positioned(
+          if (!tecladoAberto) Positioned(
             right: 14,
             bottom: bot == null ? 18 : 92,
             child: Column(
@@ -641,7 +666,8 @@ class _TelaPrincipalState extends State<TelaPrincipal>
     final indice = _aba >= abas.length ? 0 : _aba;
     return Column(
       children: [
-        _cabecalho(bot.nomeBot, 'AckApp - painel do bot'),
+        if (MediaQuery.of(context).viewInsets.bottom == 0)
+          _cabecalho(bot.nomeBot, 'AckApp - painel do bot'),
         if (_semAcesso)
           Container(
             width: double.infinity,
@@ -1218,7 +1244,6 @@ class _AbaTerminal extends StatefulWidget {
 class _AbaTerminalState extends State<_AbaTerminal> {
   final TextEditingController _entrada = TextEditingController();
   final ScrollController _rolagem = ScrollController();
-  List<Map<String, String>> _bots = [];
   List<String> _sessoes = [];
   String? _ativa;
   String _saida = '';
@@ -1228,7 +1253,7 @@ class _AbaTerminalState extends State<_AbaTerminal> {
   @override
   void initState() {
     super.initState();
-    _bots = detectarBots();
+
     _atualizarSessoes();
     _timer = Timer.periodic(
         const Duration(milliseconds: 800), (_) => _atualizarSaida());
@@ -1337,10 +1362,14 @@ class _AbaTerminalState extends State<_AbaTerminal> {
 
   @override
   Widget build(BuildContext context) {
+    final teclado = MediaQuery.of(context).viewInsets.bottom > 0;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 84, 6),
+        Flexible(
+          fit: FlexFit.loose,
+          child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 14, teclado ? 16 : 84, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1359,12 +1388,14 @@ class _AbaTerminalState extends State<_AbaTerminal> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final bot in _bots)
-                    FilledButton.icon(
-                      onPressed: () => _ligarBot(bot),
-                      icon: const Icon(Icons.play_arrow),
-                      label: Text('Ligar ${bot['nome']}'),
-                    ),
+                  FilledButton.icon(
+                    onPressed: () => _ligarBot({
+                      'nome': 'AckermanBot',
+                      'pasta': widget.bot.pasta.path,
+                    }),
+                    icon: const Icon(Icons.play_arrow),
+                    label: const Text('Ligar AckermanBot'),
+                  ),
                   OutlinedButton.icon(
                     onPressed: () => _novaSessao(),
                     icon: const Icon(Icons.add),
@@ -1395,9 +1426,11 @@ class _AbaTerminalState extends State<_AbaTerminal> {
             ],
           ),
         ),
+          ),
+        ),
         Expanded(
           child: Container(
-            margin: const EdgeInsets.fromLTRB(16, 8, 84, 8),
+            margin: EdgeInsets.fromLTRB(16, 8, teclado ? 16 : 84, 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Colors.black,
@@ -1421,7 +1454,7 @@ class _AbaTerminalState extends State<_AbaTerminal> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 84, 14),
+          padding: EdgeInsets.fromLTRB(16, 4, teclado ? 16 : 84, 14),
           child: Row(
             children: [
               Expanded(

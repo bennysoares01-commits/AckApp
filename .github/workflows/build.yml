@@ -34,7 +34,8 @@ jobs:
                    '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
                    '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
                    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
-                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n')
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n'
+                   '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n')
           if 'MANAGE_EXTERNAL_STORAGE' not in t:
               t = t.replace('<application', perms + '    <application', 1)
           if 'requestLegacyExternalStorage' not in t:
@@ -60,9 +61,27 @@ jobs:
               t = t.replace('</application>', servico + '    </application>', 1)
           if 'UpdateReceiver' not in t:
               t = t.replace('</application>', receptor + '    </application>', 1)
+          provedor = ('        <provider android:name="androidx.core.content.FileProvider" '
+                      'android:authorities="com.benny.ackapp.fileprovider" '
+                      'android:exported="false" '
+                      'android:grantUriPermissions="true">\n'
+                      '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
+                      'android:resource="@xml/file_paths"/>\n'
+                      '        </provider>\n')
+          if 'fileprovider' not in t:
+              t = t.replace('</application>', provedor + '    </application>', 1)
           m.write_text(t)
           print('manifest ok')
           PYEOF
+          mkdir -p scaffold/android/app/src/main/res/xml
+          cat > scaffold/android/app/src/main/res/xml/file_paths.xml <<'XMLEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <external-path name="downloads" path="Download/"/>
+              <external-path name="downloads2" path="Downloads/"/>
+              <external-path name="raiz" path="."/>
+          </paths>
+          XMLEOF
           cd scaffold
           flutter pub get
       - name: Compilar APK
