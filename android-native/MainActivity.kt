@@ -6,6 +6,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
+import android.os.IBinder
+import java.io.File
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -26,6 +29,7 @@ import java.net.URL
 // biblioteca extra: alarme periodico + notificacao nativa.
 object AtualizacaoBot {
     const val ACAO_VERIFICAR = "com.benny.ackapp.VERIFICAR_ATUALIZACAO"
+    const val ACAO_DISPENSAR = "com.benny.ackapp.DISPENSAR_ATUALIZACAO"
     private const val API =
         "https://api.github.com/repos/bennysoares01-commits/AckermanBot-md-/commits/main"
     private const val CANAL = "ackapp_atualizacoes"
@@ -87,8 +91,27 @@ object AtualizacaoBot {
             return
         }
         if (prefs.getString("lastNotifiedSha", null) == sha) return
+        // Apertou o X: some e so volta se sair outra atualizacao nova.
+        if (prefs.getString("dismissedSha", null) == sha) return
         prefs.edit().putString("lastNotifiedSha", sha).apply()
         notificar(context, sha)
+    }
+
+    fun dispensarIntent(context: Context, sha: String): PendingIntent {
+        val intent = Intent(context, UpdateReceiver::class.java)
+            .setAction(ACAO_DISPENSAR).putExtra("sha", sha)
+        return PendingIntent.getBroadcast(
+            context, 9, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    fun dispensar(context: Context, sha: String?) {
+        if (!sha.isNullOrEmpty()) {
+            context.getSharedPreferences("ackapp_update", Context.MODE_PRIVATE)
+                .edit().putString("dismissedSha", sha).apply()
+        }
+        val gerente = context.getSystemService(NotificationManager::class.java)
+        gerente?.cancel(42)
     }
 
     fun notificar(context: Context, sha: String) {
@@ -115,6 +138,10 @@ object AtualizacaoBot {
                     "mande o comando de atualizacao no WhatsApp do bot."))
             .setAutoCancel(true)
             .setContentIntent(pendente)
+            .setDeleteIntent(dispensarIntent(context, sha))
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Dispensar", dispensarIntent(context, sha))
             .build()
         val gerente = context.getSystemService(NotificationManager::class.java)
         try {
@@ -127,6 +154,10 @@ object AtualizacaoBot {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == AtualizacaoBot.ACAO_DISPENSAR) {
+            AtualizacaoBot.dispensar(context, intent.getStringExtra("sha"))
+            return
+        }
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             AtualizacaoBot.agendar(context)
             return
@@ -221,5 +252,191 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ackapp/terminal")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startSession" -> {
+                        val id = call.argument<String>("id") ?: "Sessao"
+                        val cwd = call.argument<String>("cwd")
+                        val comando = call.argument<String>("command")
+                        val ok = TerminalSessions.iniciar(
+                            applicationContext, id, cwd, comando)
+                        result.success(ok)
+                    }
+                    "sendInput" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        val texto = call.argument<String>("text") ?: ""
+                        result.success(TerminalSessions.enviar(id, texto))
+                    }
+                    "stopSession" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        TerminalSessions.parar(applicationContext, id)
+                        result.success(true)
+                    }
+                    "listSessions" ->
+                        result.success(TerminalSessions.listar())
+                    "getOutput" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        result.success(TerminalSessions.saida(id))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+
+
+// Terminal dentro do app: varias sessoes de shell, cada uma podendo
+// ligar um bot. Servico em primeiro plano com notificacao na barra
+// mantem as sessoes rodando ao sair do app.
+object TerminalSessions {
+    class Sessao(val processo: Process) {
+        val buffer = StringBuilder()
+    }
+
+    private val sessoes = linkedMapOf<String, Sessao>()
+    @Volatile private var contexto: Context? = null
+
+    @Synchronized
+    fun iniciar(context: Context, id: String, cwd: String?,
+                comando: String?): Boolean {
+        contexto = context.applicationContext
+        if (sessoes.containsKey(id)) return true
+        return try {
+            val construtor = ProcessBuilder("/system/bin/sh")
+                .redirectErrorStream(true)
+            if (!cwd.isNullOrEmpty() && File(cwd).isDirectory) {
+                construtor.directory(File(cwd))
+            }
+            val ambiente = construtor.environment()
+            ambiente["HOME"] = cwd ?: "/storage/emulated/0"
+            ambiente["TERM"] = "xterm-256color"
+            ambiente["PATH"] = (ambiente["PATH"] ?: "/system/bin") +
+                ":/data/data/com.termux/files/usr/bin" +
+                ":/data/data/com.wispmx/files/usr/bin"
+            val processo = construtor.start()
+            val sessao = Sessao(processo)
+            sessoes[id] = sessao
+            Thread {
+                try {
+                    processo.inputStream.bufferedReader().forEachLine { linha ->
+                        synchronized(sessao.buffer) {
+                            sessao.buffer.append(linha).append('\n')
+                            if (sessao.buffer.length > 60000) {
+                                sessao.buffer.delete(
+                                    0, sessao.buffer.length - 60000)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                synchronized(this) { sessoes.remove(id) }
+                atualizarServico()
+            }.start()
+            if (!comando.isNullOrEmpty()) enviar(id, comando + "\n")
+            atualizarServico()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun enviar(id: String, texto: String): Boolean {
+        val sessao = synchronized(this) { sessoes[id] } ?: return false
+        return try {
+            synchronized(sessao.buffer) {
+                sessao.buffer.append("$ ").append(texto)
+            }
+            sessao.processo.outputStream.write(texto.toByteArray())
+            sessao.processo.outputStream.flush()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Synchronized
+    fun parar(context: Context, id: String) {
+        contexto = context.applicationContext
+        sessoes.remove(id)?.processo?.destroy()
+        atualizarServico()
+    }
+
+    @Synchronized
+    fun listar(): List<String> = sessoes.keys.toList()
+
+    fun saida(id: String): String {
+        val sessao = synchronized(this) { sessoes[id] } ?: return ""
+        return synchronized(sessao.buffer) { sessao.buffer.toString() }
+    }
+
+    fun quantidade(): Int = synchronized(this) { sessoes.size }
+
+    private fun atualizarServico() {
+        val ctx = contexto ?: return
+        try {
+            if (quantidade() > 0) {
+                val intent = Intent(ctx, TerminalService::class.java)
+                if (Build.VERSION.SDK_INT >= 26) {
+                    ctx.startForegroundService(intent)
+                } else {
+                    ctx.startService(intent)
+                }
+            } else {
+                ctx.stopService(Intent(ctx, TerminalService::class.java))
+            }
+        } catch (_: Exception) {
+        }
+    }
+}
+
+class TerminalService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(
+        intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "PARAR_TUDO") {
+            for (id in TerminalSessions.listar()) {
+                TerminalSessions.parar(applicationContext, id)
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val canal = "ackapp_terminal"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val gerente = getSystemService(NotificationManager::class.java)
+            gerente?.createNotificationChannel(NotificationChannel(
+                canal, "AckApp terminal",
+                NotificationManager.IMPORTANCE_LOW))
+        }
+        val abrir = packageManager.getLaunchIntentForPackage(packageName)
+        val pendente = if (abrir != null) PendingIntent.getActivity(
+            this, 20, abrir,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        else null
+        val parar = PendingIntent.getService(
+            this, 21,
+            Intent(this, TerminalService::class.java).setAction("PARAR_TUDO"),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = TerminalSessions.quantidade()
+        val construtor = if (Build.VERSION.SDK_INT >= 26)
+            Notification.Builder(this, canal)
+        else
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        val notificacao = construtor
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("AckApp - bot ligado")
+            .setContentText(
+                if (n == 1) "1 sessao rodando no terminal"
+                else "$n sessoes rodando no terminal")
+            .setOngoing(true)
+            .setContentIntent(pendente)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Parar tudo", parar)
+            .build()
+        startForeground(43, notificacao)
+        return START_STICKY
     }
 }

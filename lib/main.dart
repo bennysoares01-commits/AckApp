@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -280,6 +281,34 @@ const Map<String, List<String>> kCatalogoPadrao = {
   'menurpg': ['rpg', 'perfil', 'loja'],
 };
 
+// Outros bots no celular: qualquer pasta com index.js + package.json
+// no topo do armazenamento/Downloads entra na lista do terminal.
+List<Map<String, String>> detectarBots() {
+  final bots = <Map<String, String>>[];
+  final vistos = <String>{};
+  for (final base in [
+    '/storage/emulated/0',
+    '/storage/emulated/0/Download',
+    '/storage/emulated/0/Downloads',
+  ]) {
+    try {
+      for (final item in Directory(base).listSync()) {
+        if (item is! Directory || vistos.contains(item.path)) continue;
+        if (File('${item.path}/index.js').existsSync() &&
+            File('${item.path}/package.json').existsSync()) {
+          vistos.add(item.path);
+          var nome = item.path.split('/').last;
+          final cfg = _lerConfig(File('${item.path}/config.js'));
+          if ((cfg['nomeBot'] ?? '').isNotEmpty) nome = cfg['nomeBot']!;
+          bots.add({'nome': nome, 'pasta': item.path});
+        }
+      }
+    } catch (_) {}
+  }
+  bots.sort((a, b) => a['nome']!.compareTo(b['nome']!));
+  return bots;
+}
+
 // ---------- Tela principal ----------
 
 class TelaPrincipal extends StatefulWidget {
@@ -295,6 +324,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
   bool _carregando = true;
   bool _semAcesso = false;
   bool _atualizacaoNova = false;
+  bool _avisoDispensado = false;
   int _aba = 0;
 
   @override
@@ -351,7 +381,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
       final dados = jsonDecode(corpo);
       final remoto = dados is Map ? '${dados['sha'] ?? ''}' : '';
       if (!mounted || remoto.isEmpty) return;
-      setState(() => _atualizacaoNova = remoto != local);
+      setState(() => _atualizacaoNova = remoto != local && !_avisoDispensado);
     } catch (_) {}
   }
 
@@ -406,6 +436,26 @@ class _TelaPrincipalState extends State<TelaPrincipal>
     );
   }
 
+  Future<void> _mostrarDustFiles() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('DustFiles v3.7.0'),
+        content: const Text(
+          'Gerenciador de arquivos e editor de codigo do Benny, com '
+          'DustRadio e DustMusic. O download do APK fica no GitHub '
+          'Actions do DustFiles, artefato DustFiles-APK '
+          '(app-arm64-v8a-release.apk).'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bot = _bot;
@@ -436,6 +486,13 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                   const SizedBox(height: 10),
                 ],
                 _botaoFlutuante(
+                  icone: Icons.folder,
+                  rotulo: 'DustFiles',
+                  cor: kAzul,
+                  aoTocar: _mostrarDustFiles,
+                ),
+                const SizedBox(height: 10),
+                _botaoFlutuante(
                   icone: Icons.campaign,
                   rotulo: 'Canal',
                   cor: kRoxo,
@@ -463,7 +520,9 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                 const NavigationDestination(
                     icon: Icon(Icons.home), label: 'Inicio'),
                 const NavigationDestination(
-                    icon: Icon(Icons.terminal), label: 'Comandos'),
+                    icon: Icon(Icons.terminal), label: 'Terminal'),
+                const NavigationDestination(
+                    icon: Icon(Icons.list_alt), label: 'Comandos'),
                 const NavigationDestination(
                     icon: Icon(Icons.settings), label: 'Config'),
                 const NavigationDestination(
@@ -574,6 +633,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
   Widget _telaComBot(BotInfo bot) {
     final abas = <Widget>[
       _abaInicio(bot),
+      _AbaTerminal(bot: bot),
       _AbaComandos(bot: bot),
       _AbaConfig(bot: bot, aoSalvar: _verificar),
       _AbaAtualizar(bot: bot),
@@ -610,11 +670,25 @@ class _TelaPrincipalState extends State<TelaPrincipal>
             width: double.infinity,
             color: const Color(0xFF123A2A),
             padding: const EdgeInsets.fromLTRB(16, 12, 84, 12),
-            child: Text(
-              'Tem atualizacao nova do bot no GitHub. Mande '
-              '${bot.prefixo}update start no WhatsApp ou veja a aba '
-              'Atualizar.',
-              style: const TextStyle(height: 1.35),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Tem atualizacao nova do bot no GitHub. Mande '
+                    '${bot.prefixo}update start no WhatsApp ou veja a aba '
+                    'Atualizar.',
+                    style: const TextStyle(height: 1.35),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Dispensar',
+                  onPressed: () => setState(() {
+                    _avisoDispensado = true;
+                    _atualizacaoNova = false;
+                  }),
+                ),
+              ],
             ),
           ),
         Expanded(child: abas[indice]),
@@ -1123,6 +1197,257 @@ class _AbaAtualizarState extends State<_AbaAtualizar> {
               mode: LaunchMode.externalApplication),
           icon: const Icon(Icons.open_in_new),
           label: const Text('Abrir o GitHub do bot'),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------- Terminal dentro do app (varias sessoes) ----------
+
+const MethodChannel _terminal = MethodChannel('ackapp/terminal');
+
+class _AbaTerminal extends StatefulWidget {
+  final BotInfo bot;
+  const _AbaTerminal({required this.bot});
+
+  @override
+  State<_AbaTerminal> createState() => _AbaTerminalState();
+}
+
+class _AbaTerminalState extends State<_AbaTerminal> {
+  final TextEditingController _entrada = TextEditingController();
+  final ScrollController _rolagem = ScrollController();
+  List<Map<String, String>> _bots = [];
+  List<String> _sessoes = [];
+  String? _ativa;
+  String _saida = '';
+  Timer? _timer;
+  int _contador = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _bots = detectarBots();
+    _atualizarSessoes();
+    _timer = Timer.periodic(
+        const Duration(milliseconds: 800), (_) => _atualizarSaida());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _entrada.dispose();
+    _rolagem.dispose();
+    super.dispose();
+  }
+
+  void _aviso(String texto) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(texto)));
+  }
+
+  Future<void> _atualizarSessoes() async {
+    try {
+      final lista =
+          await _terminal.invokeListMethod<String>('listSessions') ?? [];
+      if (!mounted) return;
+      setState(() {
+        _sessoes = lista;
+        if (_ativa == null && lista.isNotEmpty) _ativa = lista.first;
+        if (_ativa != null && !lista.contains(_ativa)) {
+          _ativa = lista.isEmpty ? null : lista.first;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _atualizarSaida() async {
+    final id = _ativa;
+    if (id == null) return;
+    try {
+      final texto =
+          await _terminal.invokeMethod<String>('getOutput', {'id': id}) ?? '';
+      if (!mounted || texto == _saida) return;
+      setState(() => _saida = texto);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_rolagem.hasClients) {
+          _rolagem.jumpTo(_rolagem.position.maxScrollExtent);
+        }
+      });
+    } catch (_) {}
+    _atualizarSessoes();
+  }
+
+  Future<void> _novaSessao({String? pasta, String? comando, String? nome}) async {
+    _contador++;
+    final id = nome ?? 'Sessao $_contador';
+    _aviso('Abrindo $id...');
+    try {
+      await _terminal.invokeMethod('startSession', {
+        'id': id,
+        'cwd': pasta ?? widget.bot.pasta.path,
+        'command': comando,
+      });
+      setState(() {
+        _ativa = id;
+        _saida = '';
+      });
+      await _atualizarSessoes();
+      await _atualizarSaida();
+    } catch (e) {
+      _aviso('Nao deu pra abrir a sessao. Tente de novo.');
+    }
+  }
+
+  Future<void> _ligarBot(Map<String, String> bot) async {
+    await _novaSessao(
+      pasta: bot['pasta'],
+      nome: bot['nome'],
+      comando: 'echo Ligando ${bot['nome']}...; '
+          'if command -v node >/dev/null 2>&1; then node index.js; '
+          'else echo "Node nao encontrado neste terminal. Instale as '
+          'dependencias ou ligue pelo Termux/WispMux."; fi',
+    );
+  }
+
+  Future<void> _enviar() async {
+    final id = _ativa;
+    final texto = _entrada.text;
+    if (id == null || texto.isEmpty) return;
+    _entrada.clear();
+    try {
+      await _terminal
+          .invokeMethod('sendInput', {'id': id, 'text': '$texto\n'});
+    } catch (_) {
+      _aviso('Nao deu pra enviar o comando.');
+    }
+    _atualizarSaida();
+  }
+
+  Future<void> _parar(String id) async {
+    _aviso('Parando $id...');
+    try {
+      await _terminal.invokeMethod('stopSession', {'id': id});
+    } catch (_) {}
+    await _atualizarSessoes();
+    _atualizarSaida();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 84, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Terminal',
+                  style:
+                      TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text(
+                'Ligue o bot aqui mesmo e abra outras sessoes. Com uma '
+                'sessao ligada, a notificacao na barra mantem o bot '
+                'rodando mesmo saindo do app.',
+                style: TextStyle(color: kTextoFraco, height: 1.35),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final bot in _bots)
+                    FilledButton.icon(
+                      onPressed: () => _ligarBot(bot),
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text('Ligar ${bot['nome']}'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => _novaSessao(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Nova sessao'),
+                  ),
+                ],
+              ),
+              if (_sessoes.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final id in _sessoes)
+                      ChoiceChip(
+                        label: Text(id),
+                        selected: id == _ativa,
+                        onSelected: (_) {
+                          setState(() {
+                            _ativa = id;
+                            _saida = '';
+                          });
+                          _atualizarSaida();
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(16, 8, 84, 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: kRoxo.withValues(alpha: 0.5)),
+            ),
+            child: _ativa == null
+                ? const Text(
+                    'Nenhuma sessao aberta. Toque em Ligar ou Nova sessao.',
+                    style: TextStyle(color: kTextoFraco))
+                : SingleChildScrollView(
+                    controller: _rolagem,
+                    child: SelectableText(
+                      _saida.isEmpty ? '...' : _saida,
+                      style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color: Color(0xFFB7F7C5)),
+                    ),
+                  ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 84, 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _entrada,
+                  enabled: _ativa != null,
+                  decoration: const InputDecoration(
+                    hintText: 'Digite o comando...',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _enviar(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                onPressed: _ativa == null ? null : _enviar,
+                icon: const Icon(Icons.send),
+              ),
+              if (_ativa != null)
+                IconButton(
+                  onPressed: () => _parar(_ativa!),
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  tooltip: 'Parar sessao',
+                ),
+            ],
+          ),
         ),
       ],
     );

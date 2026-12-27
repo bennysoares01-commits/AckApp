@@ -32,7 +32,9 @@ jobs:
                    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
                    '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
                    '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
-                   '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n')
+                   '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+                   '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n')
           if 'MANAGE_EXTERNAL_STORAGE' not in t:
               t = t.replace('<application', perms + '    <application', 1)
           if 'requestLegacyExternalStorage' not in t:
@@ -45,6 +47,17 @@ jobs:
                       '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
                       '            </intent-filter>\n'
                       '        </receiver>\n')
+          # Servico do terminal: notificacao na barra mantem o bot
+          # ligado ao sair do app.
+          servico = ('        <service android:name=".TerminalService" '
+                     'android:exported="false" '
+                     'android:foregroundServiceType="specialUse">\n'
+                     '            <property android:name='
+                     '"android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" '
+                     'android:value="terminal do bot"/>\n'
+                     '        </service>\n')
+          if 'TerminalService' not in t:
+              t = t.replace('</application>', servico + '    </application>', 1)
           if 'UpdateReceiver' not in t:
               t = t.replace('</application>', receptor + '    </application>', 1)
           m.write_text(t)

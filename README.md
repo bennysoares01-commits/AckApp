@@ -12,7 +12,14 @@ do bot no proprio aparelho.
   da chave mostra o aviso pra pedir a chave ao dono e esperar a
   resposta, com botao direto pro WhatsApp privado dele.
 
-Versao 0.5.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
+Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
+
+- v0.6.0: terminal dentro do app com varias sessoes pra ligar o bot
+  (e outros bots detectados no celular), notificacao na barra pra
+  deixar ligado e sair do app; notificacao de atualizacao com X pra
+  dispensar (so volta se sair outra nova); bolinha flutuante do
+  DustFiles v3.7.0. Quem nao quiser usar o app pode baixar o bot
+  normalmente pelo GitHub e usar o Termux como sempre.
 
 - v0.5.0: area do dono/gerar chave removida do app; no lugar, botao
   flutuante Chave que mostra o aviso pra pedir a chave de ativacao ao
