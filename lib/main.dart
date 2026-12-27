@@ -27,6 +27,44 @@ const Color kTextoFraco = Color(0xFF9AA7C7);
 
 const MethodChannel _files = MethodChannel('ackapp/files');
 
+// Acesso a todos os arquivos: sem ele o Android ate deixa enxergar a
+// pasta do bot, mas nega salvar (Permission denied). Conferir sempre
+// antes de ler e antes de salvar.
+Future<bool> temAcessoArquivos() async {
+  try {
+    return await _files.invokeMethod<bool>('hasAllFilesAccess') ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<void> pedirAcessoArquivos() async {
+  try {
+    await _files.invokeMethod('requestAllFilesAccess');
+  } catch (_) {}
+}
+
+String? commitLocalBot(String pasta) {
+  try {
+    final ref = File('$pasta/.git/refs/heads/main');
+    if (ref.existsSync()) return ref.readAsStringSync().trim();
+    final head = File('$pasta/.git/HEAD');
+    if (head.existsSync()) {
+      final texto = head.readAsStringSync().trim();
+      if (texto.length >= 40) return texto.substring(0, 40);
+    }
+    final packed = File('$pasta/.git/packed-refs');
+    if (packed.existsSync()) {
+      for (final linha in packed.readAsLinesSync()) {
+        if (linha.endsWith('refs/heads/main')) {
+          return linha.split(' ').first.trim();
+        }
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 void main() => runApp(const AckApp());
 
 class AckApp extends StatelessWidget {
@@ -91,6 +129,37 @@ const List<String> _pastasCandidatas = [
   '/storage/emulated/0/Downloads/AckermanBot-md',
 ];
 
+// A pessoa pode renomear a pasta pro nome que escolheu pro bot
+// (ex.: KorosBot-md-). Isso nao atrapalha a atualizacao: o git mora
+// dentro da pasta, nao no nome dela, e o config.js com o nome
+// escolhido e preservado no pull. Pra o app achar o bot mesmo com a
+// pasta renomeada, alem dos nomes conhecidos ele varre o topo do
+// armazenamento e dos Downloads procurando a assinatura do bot.
+List<String> _candidatas() {
+  final lista = <String>[..._pastasCandidatas];
+  for (final base in [
+    '/storage/emulated/0',
+    '/storage/emulated/0/Download',
+    '/storage/emulated/0/Downloads',
+  ]) {
+    try {
+      final itens = Directory(base).listSync()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      for (final item in itens) {
+        if (item is! Directory) continue;
+        final caminho = item.path;
+        if (lista.contains(caminho)) continue;
+        final ehBot = File('$caminho/config.js').existsSync() &&
+            File('$caminho/index.js').existsSync() &&
+            (File('$caminho/core/pacote.bin').existsSync() ||
+                File('$caminho/handler.js').existsSync());
+        if (ehBot) lista.add(caminho);
+      }
+    } catch (_) {}
+  }
+  return lista;
+}
+
 Map<String, String> _lerConfig(File arquivo) {
   final valores = <String, String>{};
   try {
@@ -121,7 +190,7 @@ bool _lerModoDono(File arquivo) {
 }
 
 BotInfo? detectarBot() {
-  for (final caminho in _pastasCandidatas) {
+  for (final caminho in _candidatas()) {
     final pasta = Directory(caminho);
     final configFile = File('$caminho/config.js');
     final indexFile = File('$caminho/index.js');
@@ -241,6 +310,7 @@ class _TelaPrincipalState extends State<TelaPrincipal>
   BotInfo? _bot;
   bool _carregando = true;
   bool _semAcesso = false;
+  bool _atualizacaoNova = false;
   int _aba = 0;
 
   @override
@@ -263,17 +333,42 @@ class _TelaPrincipalState extends State<TelaPrincipal>
   }
 
   Future<void> _verificar() async {
-    var acesso = true;
-    try {
-      acesso = await _files.invokeMethod<bool>('hasAllFilesAccess') ?? true;
-    } catch (_) {}
+    // Permissao conferida sempre, mesmo com o bot encontrado: sem ela
+    // da pra enxergar a pasta, mas salvar a configuracao e negado.
+    final acesso = await temAcessoArquivos();
     final bot = detectarBot();
     if (!mounted) return;
     setState(() {
       _bot = bot;
-      _semAcesso = !acesso && bot == null;
+      _semAcesso = !acesso;
       _carregando = false;
     });
+    if (bot != null) _conferirAtualizacao(bot);
+  }
+
+  // Ao abrir (e ao voltar pro app): guarda o commit instalado pra
+  // verificacao periodica nativa, pede a checagem imediata que pode
+  // gerar notificacao e mostra o aviso dentro do app se tiver nova.
+  Future<void> _conferirAtualizacao(BotInfo bot) async {
+    final local = commitLocalBot(bot.pasta.path);
+    try {
+      await _files.invokeMethod('saveUpdateState', {'localSha': local});
+      await _files.invokeMethod('requestNotificationPermission');
+      await _files.invokeMethod('checkUpdateNow');
+    } catch (_) {}
+    if (local == null) return;
+    try {
+      final cliente = HttpClient();
+      final pedido = await cliente.getUrl(Uri.parse(kRepoApi));
+      pedido.headers.set('User-Agent', 'AckApp');
+      final resposta = await pedido.close();
+      final corpo = await resposta.transform(utf8.decoder).join();
+      cliente.close();
+      final dados = jsonDecode(corpo);
+      final remoto = dados is Map ? '${dados['sha'] ?? ''}' : '';
+      if (!mounted || remoto.isEmpty) return;
+      setState(() => _atualizacaoNova = remoto != local);
+    } catch (_) {}
   }
 
   Future<void> _pedirAcesso() async {
@@ -479,6 +574,41 @@ class _TelaPrincipalState extends State<TelaPrincipal>
     return Column(
       children: [
         _cabecalho(bot.nomeBot, 'AckApp - painel do bot'),
+        if (_semAcesso)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFF3A2A12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 84, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Falta a permissao de arquivos: sem ela o AckApp '
+                  'enxerga o bot, mas nao consegue salvar a '
+                  'configuracao nem a foto do menu.',
+                  style: TextStyle(height: 1.35),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: _pedirAcesso,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Liberar acesso aos arquivos'),
+                ),
+              ],
+            ),
+          ),
+        if (_atualizacaoNova)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFF123A2A),
+            padding: const EdgeInsets.fromLTRB(16, 12, 84, 12),
+            child: Text(
+              'Tem atualizacao nova do bot no GitHub. Mande '
+              '${bot.prefixo}update start no WhatsApp ou veja a aba '
+              'Atualizar.',
+              style: const TextStyle(height: 1.35),
+            ),
+          ),
         Expanded(child: abas[indice]),
       ],
     );
@@ -726,6 +856,46 @@ class _AbaConfigState extends State<_AbaConfig> {
         .showSnackBar(SnackBar(content: Text(texto)));
   }
 
+  // Sem o acesso a todos os arquivos o Android nega salvar na pasta do
+  // bot. Em vez do erro tecnico, explica e leva direto pra permissao.
+  Future<bool> _garantirAcesso() async {
+    if (await temAcessoArquivos()) return true;
+    if (!mounted) return false;
+    final liberar = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Falta a permissao de arquivos'),
+        content: const Text(
+          'Pra salvar na pasta do bot, o AckApp precisa do acesso a '
+          'todos os arquivos. Toque em Liberar, ative a permissao na '
+          'tela do Android e volte pra salvar de novo.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Agora nao'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Liberar'),
+          ),
+        ],
+      ),
+    );
+    if (liberar == true) await pedirAcessoArquivos();
+    return false;
+  }
+
+  void _erroAmigavel(Object e, String acao) {
+    if (e is FileSystemException) {
+      _aviso('Nao deu pra $acao: o Android negou o acesso a pasta do '
+          'bot. Libere o acesso a todos os arquivos do AckApp e '
+          'tente de novo.');
+      _garantirAcesso();
+    } else {
+      _aviso('Nao deu pra $acao. Tente de novo.');
+    }
+  }
+
   // Troca so o valor do campo no config.js, preservando o resto do
   // arquivo (ativacao, modoDono e o que mais estiver la).
   String _trocarCampo(String texto, String campo, String valor) {
@@ -742,6 +912,8 @@ class _AbaConfigState extends State<_AbaConfig> {
       _aviso('Nome do bot e prefixo nao podem ficar vazios.');
       return;
     }
+    if (!await _garantirAcesso()) return;
+    if (!mounted) return;
     setState(() => _salvando = true);
     _aviso('Salvando a configuracao...');
     try {
@@ -758,13 +930,14 @@ class _AbaConfigState extends State<_AbaConfig> {
       _aviso('Configuracao salva. Reinicie o bot no Termux pra valer.');
       widget.aoSalvar();
     } catch (e) {
-      _aviso('Nao deu pra salvar: $e');
+      _erroAmigavel(e, 'salvar');
     } finally {
       if (mounted) setState(() => _salvando = false);
     }
   }
 
   Future<void> _trocarFoto() async {
+    if (!await _garantirAcesso()) return;
     _aviso('Escolha a nova foto do menu...');
     try {
       final escolhida =
@@ -776,7 +949,7 @@ class _AbaConfigState extends State<_AbaConfig> {
       _aviso('Foto do menu trocada. Reinicie o bot pra aparecer.');
       widget.aoSalvar();
     } catch (e) {
-      _aviso('Nao deu pra trocar a foto: $e');
+      _erroAmigavel(e, 'trocar a foto');
     }
   }
 
@@ -986,19 +1159,7 @@ class _AbaAtualizarState extends State<_AbaAtualizar> {
   String _estado = 'Toque pra verificar se tem atualizacao no GitHub.';
   bool _verificando = false;
 
-  String? _commitLocal() {
-    try {
-      final ref =
-          File('${widget.bot.pasta.path}/.git/refs/heads/main');
-      if (ref.existsSync()) return ref.readAsStringSync().trim();
-      final head = File('${widget.bot.pasta.path}/.git/HEAD');
-      if (head.existsSync()) {
-        final texto = head.readAsStringSync().trim();
-        if (texto.length >= 40) return texto.substring(0, 40);
-      }
-    } catch (_) {}
-    return null;
-  }
+  String? _commitLocal() => commitLocalBot(widget.bot.pasta.path);
 
   Future<void> _verificar() async {
     setState(() {

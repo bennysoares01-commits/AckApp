@@ -24,12 +24,29 @@ jobs:
           m = pathlib.Path('scaffold/android/app/src/main/AndroidManifest.xml')
           t = m.read_text()
           t = t.replace('android:label="ackapp"', 'android:label="AckApp"')
+          # Permissoes ANTES do <application>: depois dele o Android
+          # pode ignorar e o acesso a todos os arquivos nunca libera
+          # (salvar na pasta do bot dava Permission denied).
           perms = ('    <uses-permission android:name="android.permission.INTERNET"/>\n'
                    '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
                    '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
-                   '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n')
+                   '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
+                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+                   '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n')
           if 'MANAGE_EXTERNAL_STORAGE' not in t:
-              t = t.replace('</manifest>', perms + '</manifest>')
+              t = t.replace('<application', perms + '    <application', 1)
+          if 'requestLegacyExternalStorage' not in t:
+              t = t.replace('<application',
+                            '<application android:requestLegacyExternalStorage="true"', 1)
+          # Receptor da verificacao periodica de atualizacao + boot.
+          receptor = ('        <receiver android:name=".UpdateReceiver" '
+                      'android:exported="true">\n'
+                      '            <intent-filter>\n'
+                      '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+                      '            </intent-filter>\n'
+                      '        </receiver>\n')
+          if 'UpdateReceiver' not in t:
+              t = t.replace('</application>', receptor + '    </application>', 1)
           m.write_text(t)
           print('manifest ok')
           PYEOF
