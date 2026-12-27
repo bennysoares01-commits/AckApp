@@ -1,0 +1,45 @@
+name: Build AckApp APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Gerar estrutura Android e aplicar o app
+        run: |
+          flutter create --platforms=android --org com.benny --project-name ackapp scaffold
+          cp -r lib/. scaffold/lib/
+          cp pubspec.yaml scaffold/pubspec.yaml
+          mkdir -p scaffold/android/app/src/main/kotlin/com/benny/ackapp
+          cp android-native/MainActivity.kt scaffold/android/app/src/main/kotlin/com/benny/ackapp/MainActivity.kt
+          cp -r assets/icons/android/. scaffold/android/app/src/main/res/
+          python3 - <<'PYEOF'
+          import pathlib
+          m = pathlib.Path('scaffold/android/app/src/main/AndroidManifest.xml')
+          t = m.read_text()
+          t = t.replace('android:label="ackapp"', 'android:label="AckApp"')
+          perms = ('    <uses-permission android:name="android.permission.INTERNET"/>\n'
+                   '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
+                   '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
+                   '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n')
+          if 'MANAGE_EXTERNAL_STORAGE' not in t:
+              t = t.replace('</manifest>', perms + '</manifest>')
+          m.write_text(t)
+          print('manifest ok')
+          PYEOF
+          cd scaffold
+          flutter pub get
+      - name: Compilar APK
+        working-directory: scaffold
+        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AckApp-APK
+          path: scaffold/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
