@@ -1,4 +1,4 @@
-package com.benny.ackapp
+package com.ackapp
 
 import android.Manifest
 import android.app.AlarmManager
@@ -23,14 +23,17 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.system.Os
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.ZipInputStream
 
 // Verificacao de atualizacao do bot no GitHub, sem servidor e sem
 // biblioteca extra: alarme periodico + notificacao nativa.
 object AtualizacaoBot {
-    const val ACAO_VERIFICAR = "com.benny.ackapp.VERIFICAR_ATUALIZACAO"
-    const val ACAO_DISPENSAR = "com.benny.ackapp.DISPENSAR_ATUALIZACAO"
+    const val ACAO_VERIFICAR = "com.ackapp.VERIFICAR_ATUALIZACAO"
+    const val ACAO_DISPENSAR = "com.ackapp.DISPENSAR_ATUALIZACAO"
     private const val API =
         "https://api.github.com/repos/bennysoares01-commits/AckermanBot-md-/commits/main"
     private const val CANAL = "ackapp_atualizacoes"
@@ -334,12 +337,189 @@ class MainActivity : FlutterActivity() {
 }
 
 
-// Terminal dentro do app: varias sessoes de shell, cada uma podendo
-// ligar um bot. Servico em primeiro plano com notificacao na barra
-// mantem as sessoes rodando ao sair do app.
+// Ambiente embutido do AckApp (igual WispMux): o bootstrap oficial
+// (bash, apt, pkg...) vai dentro do APK como asset e e extraido na
+// primeira abertura do terminal pra files/usr. Os binarios tem o
+// caminho /data/data/com.ackapp gravado (mesmo tamanho do caminho
+// original, trocado na compilacao), por isso o applicationId do app
+// e com.ackapp. Pra executar binario da pasta do app, o targetSdk
+// fica em 28 (mesma rota do WispMux); sem isso o Android bloqueia.
+object AmbienteAck {
+    fun prefixo(context: Context): File =
+        File(context.filesDir, "usr")
+
+    fun casa(context: Context): File =
+        File(context.filesDir, "home")
+
+    fun pronto(context: Context): Boolean =
+        File(prefixo(context), "bin/bash").exists()
+
+    // Extrai o bootstrap se ainda nao extraiu. Roda em segundo plano;
+    // o log vai pra sessao do terminal pra pessoa ver o progresso.
+    // Devolve true se o ambiente esta pronto pra usar.
+    @Synchronized
+    fun garantir(context: Context, log: (String) -> Unit): Boolean {
+        val prefixo = prefixo(context)
+        val casa = casa(context)
+        casa.mkdirs()
+        File(prefixo, "tmp").mkdirs()
+        if (!pronto(context)) {
+            log("Preparando o ambiente do AckApp (so na primeira vez)...")
+            val staging = File(context.filesDir, "usr-staging")
+            try {
+                apagar(staging)
+                staging.mkdirs()
+                extrair(context, staging, log)
+                if (prefixo.exists()) apagar(prefixo)
+                if (!staging.renameTo(prefixo)) {
+                    log("Nao deu pra preparar o ambiente. " +
+                        "Libere espaco no celular e tente de novo.")
+                    return false
+                }
+                log("Ambiente pronto.")
+            } catch (e: Exception) {
+                log("Nao deu pra preparar o ambiente: ${e.message}")
+                apagar(staging)
+                return false
+            }
+        }
+        atualizarScripts(context)
+        garantirLinksStorage(casa)
+        return pronto(context)
+    }
+
+    private fun extrair(context: Context, destino: File,
+                        log: (String) -> Unit) {
+        var links: List<String> = emptyList()
+        context.assets.open("bootstrap-aarch64.zip").use { entrada ->
+            ZipInputStream(entrada).use { zip ->
+                var item = zip.nextEntry
+                var total = 0
+                while (item != null) {
+                    val nome = item.name
+                    if (nome == "SYMLINKS.txt") {
+                        links = zip.readBytes().toString(Charsets.UTF_8)
+                            .lines().filter { it.isNotBlank() }
+                    } else if (item.isDirectory) {
+                        File(destino, nome).mkdirs()
+                    } else {
+                        val arquivo = File(destino, nome)
+                        arquivo.parentFile?.mkdirs()
+                        FileOutputStream(arquivo).use { saida ->
+                            zip.copyTo(saida)
+                        }
+                        // Tudo executavel pro dono: bin, libexec,
+                        // metodos do apt e bibliotecas precisam.
+                        arquivo.setExecutable(true, true)
+                        arquivo.setReadable(true, true)
+                        arquivo.setWritable(true, true)
+                        total++
+                        if (total % 800 == 0) {
+                            log("Extraindo o ambiente... $total arquivos")
+                        }
+                    }
+                    zip.closeEntry()
+                    item = zip.nextEntry
+                }
+            }
+        }
+        // Links simbolicos do bootstrap: "alvo←caminho-do-link".
+        for (linha in links) {
+            val partes = linha.split("←")
+            if (partes.size != 2) continue
+            val alvo = partes[0]
+            val link = File(destino, partes[1])
+            try {
+                link.parentFile?.mkdirs()
+                if (link.exists() || ehLink(link)) link.delete()
+                Os.symlink(alvo, link.absolutePath)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun ehLink(arquivo: File): Boolean = try {
+        Os.lstat(arquivo.absolutePath)
+        arquivo.canonicalPath != arquivo.absolutePath
+    } catch (_: Exception) {
+        false
+    }
+
+    // Scripts do AckApp atualizados pelo APK: atualizar o app por
+    // cima corrige pkg/ack-setup sem apagar o ambiente instalado.
+    private fun atualizarScripts(context: Context) {
+        val bin = File(prefixo(context), "bin")
+        if (!bin.isDirectory) return
+        for (nome in listOf("ack-setup", "ack-pkg", "pkg",
+                            "ackapp-setup-storage")) {
+            try {
+                val destino = File(bin, nome)
+                val tmp = File(bin, "$nome.tmp")
+                context.assets.open("ackapp/$nome").use { entrada ->
+                    FileOutputStream(tmp).use { saida ->
+                        entrada.copyTo(saida)
+                    }
+                }
+                tmp.setExecutable(true, false)
+                if (!tmp.renameTo(destino)) tmp.delete()
+            } catch (_: Exception) {
+                // Nunca impedir o terminal de abrir por causa disto.
+            }
+        }
+    }
+
+    private fun garantirLinksStorage(casa: File) {
+        try {
+            val storage = File(casa, "storage")
+            storage.mkdirs()
+            val raiz = "/storage/emulated/0"
+            val pares = listOf(
+                "shared" to raiz,
+                "downloads" to "$raiz/Download",
+                "dcim" to "$raiz/DCIM",
+                "pictures" to "$raiz/Pictures",
+                "music" to "$raiz/Music",
+                "movies" to "$raiz/Movies",
+                "documents" to "$raiz/Documents")
+            for ((nome, alvo) in pares) {
+                val link = File(storage, nome)
+                if (!link.exists() && !ehLink(link)) {
+                    try {
+                        Os.symlink(alvo, link.absolutePath)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun apagar(arquivo: File) {
+        if (!arquivo.exists() && !ehLink(arquivo)) return
+        if (arquivo.isDirectory && !ehLink(arquivo)) {
+            arquivo.listFiles()?.forEach { apagar(it) }
+        }
+        arquivo.delete()
+    }
+}
+
+// Terminal dentro do app: varias sessoes no ambiente embutido, cada
+// uma podendo ligar o bot. Servico em primeiro plano com notificacao
+// na barra mantem as sessoes rodando ao sair do app.
 object TerminalSessions {
-    class Sessao(val processo: Process) {
+    class Sessao {
+        @Volatile var processo: Process? = null
+        @Volatile var cancelada = false
         val buffer = StringBuilder()
+
+        fun registrar(texto: String) {
+            synchronized(buffer) {
+                buffer.append(texto)
+                if (buffer.length > 60000) {
+                    buffer.delete(0, buffer.length - 60000)
+                }
+            }
+        }
     }
 
     private val sessoes = linkedMapOf<String, Sessao>()
@@ -350,53 +530,83 @@ object TerminalSessions {
                 comando: String?): Boolean {
         contexto = context.applicationContext
         if (sessoes.containsKey(id)) return true
-        return try {
-            val construtor = ProcessBuilder("/system/bin/sh")
-                .redirectErrorStream(true)
-            if (!cwd.isNullOrEmpty() && File(cwd).isDirectory) {
-                construtor.directory(File(cwd))
+        val sessao = Sessao()
+        sessoes[id] = sessao
+        atualizarServico()
+        Thread {
+            val ctx = context.applicationContext
+            val ok = AmbienteAck.garantir(ctx) { linha ->
+                sessao.registrar(linha + "\n")
             }
-            val ambiente = construtor.environment()
-            ambiente["HOME"] = cwd ?: "/storage/emulated/0"
-            ambiente["TERM"] = "xterm-256color"
-            ambiente["PATH"] = (ambiente["PATH"] ?: "/system/bin") +
-                ":/data/data/com.termux/files/usr/bin" +
-                ":/data/data/com.wispmx/files/usr/bin"
-            val processo = construtor.start()
-            val sessao = Sessao(processo)
-            sessoes[id] = sessao
-            Thread {
-                try {
-                    processo.inputStream.bufferedReader().forEachLine { linha ->
-                        synchronized(sessao.buffer) {
-                            sessao.buffer.append(linha).append('\n')
-                            if (sessao.buffer.length > 60000) {
-                                sessao.buffer.delete(
-                                    0, sessao.buffer.length - 60000)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
+            if (!ok || sessao.cancelada) {
+                if (!sessao.cancelada) {
+                    sessao.registrar(
+                        "Ambiente nao ficou pronto. Feche a sessao " +
+                            "e tente de novo.\n")
                 }
                 synchronized(this) { sessoes.remove(id) }
                 atualizarServico()
-            }.start()
-            if (!comando.isNullOrEmpty()) enviar(id, comando + "\n")
-            atualizarServico()
-            true
-        } catch (_: Exception) {
-            false
-        }
+                return@Thread
+            }
+            try {
+                val prefixo = AmbienteAck.prefixo(ctx)
+                val casa = AmbienteAck.casa(ctx)
+                val bash = File(prefixo, "bin/bash").absolutePath
+                val construtor = ProcessBuilder(bash, "-l")
+                    .redirectErrorStream(true)
+                val pasta = if (!cwd.isNullOrEmpty() &&
+                    File(cwd).isDirectory) File(cwd) else casa
+                construtor.directory(pasta)
+                val ambiente = construtor.environment()
+                ambiente["PREFIX"] = prefixo.absolutePath
+                ambiente["HOME"] = casa.absolutePath
+                ambiente["SHELL"] = bash
+                ambiente["PATH"] = prefixo.absolutePath + "/bin:" +
+                    (ambiente["PATH"] ?: "/system/bin")
+                ambiente["TMPDIR"] = File(prefixo, "tmp").absolutePath
+                ambiente["TERM"] = "xterm-256color"
+                ambiente["LANG"] = "en_US.UTF-8"
+                ambiente["ANDROID_ROOT"] = "/system"
+                ambiente["ANDROID_DATA"] = "/data"
+                ambiente["EXTERNAL_STORAGE"] = "/storage/emulated/0"
+                val exec = File(prefixo, "lib/libtermux-exec.so")
+                if (exec.exists()) {
+                    ambiente["LD_PRELOAD"] = exec.absolutePath
+                }
+                val processo = construtor.start()
+                sessao.processo = processo
+                if (sessao.cancelada) {
+                    processo.destroy()
+                }
+                Thread {
+                    try {
+                        processo.inputStream.bufferedReader()
+                            .forEachLine { linha ->
+                                sessao.registrar(linha + "\n")
+                            }
+                    } catch (_: Exception) {
+                    }
+                    synchronized(this) { sessoes.remove(id) }
+                    atualizarServico()
+                }.start()
+                if (!comando.isNullOrEmpty()) enviar(id, comando + "\n")
+            } catch (e: Exception) {
+                sessao.registrar(
+                    "Nao deu pra abrir o terminal: ${e.message}\n")
+                synchronized(this) { sessoes.remove(id) }
+                atualizarServico()
+            }
+        }.start()
+        return true
     }
 
     fun enviar(id: String, texto: String): Boolean {
         val sessao = synchronized(this) { sessoes[id] } ?: return false
+        val processo = sessao.processo ?: return false
         return try {
-            synchronized(sessao.buffer) {
-                sessao.buffer.append("$ ").append(texto)
-            }
-            sessao.processo.outputStream.write(texto.toByteArray())
-            sessao.processo.outputStream.flush()
+            sessao.registrar("$ " + texto)
+            processo.outputStream.write(texto.toByteArray())
+            processo.outputStream.flush()
             true
         } catch (_: Exception) {
             false
@@ -406,7 +616,9 @@ object TerminalSessions {
     @Synchronized
     fun parar(context: Context, id: String) {
         contexto = context.applicationContext
-        sessoes.remove(id)?.processo?.destroy()
+        val sessao = sessoes.remove(id)
+        sessao?.cancelada = true
+        sessao?.processo?.destroy()
         atualizarServico()
     }
 

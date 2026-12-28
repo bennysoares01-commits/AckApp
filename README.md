@@ -41,3 +41,14 @@ Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
 - Teclado acompanha o terminal (cabecalho e botoes flutuantes somem com o teclado aberto).
 - Terminal so com Ligar AckermanBot + Nova sessao.
 - DustFiles: botao Instalar abre o instalador direto do app usando o APK nos Downloads.
+
+## v0.8.0
+- Ambiente de verdade embutido no app, igual WispMux: bootstrap
+  (bash/apt/pkg) dentro do APK, extraido na primeira abertura do
+  terminal. Ligar AckermanBot instala nodejs e dependencias na
+  primeira vez e roda o bot la dentro; sessoes e notificacao na
+  barra mantem ligado ao sair do app.
+- Pacote do app virou com.ackapp (mesmo tamanho do caminho gravado
+  nos binarios do ambiente): desinstalar o AckApp antigo antes de
+  instalar o novo. Bot, sessao e config no armazenamento ficam.
+- So arm64 (celular novo): o ambiente embutido e aarch64.

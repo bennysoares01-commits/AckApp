@@ -3,21 +3,47 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+# Base do ambiente embutido fixada pra build estavel (mesma do WispMux)
+env:
+  TERMUX_APP_COMMIT: e61a5bec9cb0a4b69476c35d08381a3ab94c6c4d
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Baixar e adaptar o bootstrap do ambiente (arm64)
+        run: |
+          git clone https://github.com/termux/termux-app.git upstream
+          cd upstream && git checkout "$TERMUX_APP_COMMIT" && cd ..
+          VERSION=$(python3 -c "import re; t=open('upstream/app/build.gradle').read(); m=re.search(r'packageVariant == \"apt-android-7\"\) \{\s+def version = ([^\n]+)', t); print(''.join(re.findall(r'\"([^\"]*)\"', m.group(1))))")
+          echo "Bootstrap versao: $VERSION"
+          curl -L -o bootstrap-original.zip \
+            "https://github.com/termux/termux-packages/releases/download/bootstrap-${VERSION}/bootstrap-aarch64.zip"
+          ls -la bootstrap-original.zip
+          python3 bootstrap/patch-bootstrap.py \
+            bootstrap-original.zip bootstrap-aarch64.zip scripts
+          ls -la bootstrap-aarch64.zip
+          rm -rf upstream bootstrap-original.zip
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - name: Gerar estrutura Android e aplicar o app
         run: |
+          # applicationId com.ackapp: mesmo tamanho do caminho gravado nos
+          # binarios do ambiente (troca sem deslocar byte, igual WispMux)
           flutter create --platforms=android --org com.benny --project-name ackapp scaffold
           cp -r lib/. scaffold/lib/
           cp pubspec.yaml scaffold/pubspec.yaml
-          mkdir -p scaffold/android/app/src/main/kotlin/com/benny/ackapp
-          cp android-native/MainActivity.kt scaffold/android/app/src/main/kotlin/com/benny/ackapp/MainActivity.kt
+          mkdir -p scaffold/android/app/src/main/kotlin/com/ackapp
+          cp android-native/MainActivity.kt scaffold/android/app/src/main/kotlin/com/ackapp/MainActivity.kt
+          # Ambiente embutido dentro do APK + scripts atualizaveis
+          mkdir -p scaffold/android/app/src/main/assets/ackapp
+          cp bootstrap-aarch64.zip scaffold/android/app/src/main/assets/
+          for s in ack-setup ack-pkg pkg ackapp-setup-storage; do
+            cp "scripts/$s.sh" "scaffold/android/app/src/main/assets/ackapp/$s"
+          done
+          ls -la scaffold/android/app/src/main/assets/
           cp -r assets/icons/android/. scaffold/android/app/src/main/res/
           python3 - <<'PYEOF'
           import pathlib
@@ -35,7 +61,8 @@ jobs:
                    '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
                    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
                    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n'
-                   '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n')
+                   '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n'
+                   '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n')
           if 'MANAGE_EXTERNAL_STORAGE' not in t:
               t = t.replace('<application', perms + '    <application', 1)
           if 'requestLegacyExternalStorage' not in t:
@@ -62,7 +89,7 @@ jobs:
           if 'UpdateReceiver' not in t:
               t = t.replace('</application>', receptor + '    </application>', 1)
           provedor = ('        <provider android:name="androidx.core.content.FileProvider" '
-                      'android:authorities="com.benny.ackapp.fileprovider" '
+                      'android:authorities="com.ackapp.fileprovider" '
                       'android:exported="false" '
                       'android:grantUriPermissions="true">\n'
                       '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
@@ -72,6 +99,27 @@ jobs:
               t = t.replace('</application>', provedor + '    </application>', 1)
           m.write_text(t)
           print('manifest ok')
+          # build.gradle(.kts): pacote com.ackapp e targetSdk 28.
+          # Sem targetSdk 28 o Android bloqueia executar os binarios
+          # do ambiente embutido (mesma rota do WispMux).
+          import re
+          for nome in ('scaffold/android/app/build.gradle.kts',
+                       'scaffold/android/app/build.gradle'):
+              g = pathlib.Path(nome)
+              if not g.exists():
+                  continue
+              gt = g.read_text()
+              gt = re.sub(r'namespace\s*=?\s*"[^"]*"',
+                          'namespace = "com.ackapp"', gt)
+              gt = re.sub(r'applicationId\s*=?\s*"[^"]*"',
+                          'applicationId = "com.ackapp"', gt)
+              gt = re.sub(r'targetSdk\s*=?\s*[^\n]+',
+                          'targetSdk = 28', gt)
+              gt = re.sub(r'targetSdkVersion\s+[^\n]+',
+                          'targetSdkVersion 28', gt)
+              g.write_text(gt)
+              print('gradle ok:', nome)
+              assert 'com.ackapp' in gt and '28' in gt
           PYEOF
           mkdir -p scaffold/android/app/src/main/res/xml
           cat > scaffold/android/app/src/main/res/xml/file_paths.xml <<'XMLEOF'
@@ -86,20 +134,16 @@ jobs:
           flutter pub get
       - name: Compilar APK
         working-directory: scaffold
-        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+        # So arm64: o ambiente embutido e aarch64 (igual WispMux)
+        run: flutter build apk --release --target-platform android-arm64
       - name: Renomear APKs com nome bonito
         run: |
           cd scaffold/build/app/outputs/flutter-apk
           ls -la
-          # Celular novo (arm64) sai como AckApp.apk; celular antigo
-          # (armeabi) sai como AckApp-antigo.apk.
-          mv app-arm64-v8a-release.apk AckApp.apk
-          mv app-armeabi-v7a-release.apk AckApp-antigo.apk
-          ls -la AckApp.apk AckApp-antigo.apk
+          mv app-release.apk AckApp.apk
+          ls -la AckApp.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AckApp-APK
-          path: |
-            scaffold/build/app/outputs/flutter-apk/AckApp.apk
-            scaffold/build/app/outputs/flutter-apk/AckApp-antigo.apk
+          path: scaffold/build/app/outputs/flutter-apk/AckApp.apk
           if-no-files-found: error

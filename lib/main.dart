@@ -1327,13 +1327,20 @@ class _AbaTerminalState extends State<_AbaTerminal> {
   }
 
   Future<void> _ligarBot(Map<String, String> bot) async {
+    // Ambiente embutido no app: na primeira vez instala o nodejs e
+    // as dependencias do bot sozinho; depois so liga direto.
     await _novaSessao(
       pasta: bot['pasta'],
       nome: bot['nome'],
       comando: 'echo Ligando ${bot['nome']}...; '
-          'if command -v node >/dev/null 2>&1; then node index.js; '
-          'else echo "Node nao encontrado neste terminal. Instale as '
-          'dependencias ou ligue pelo Termux/WispMux."; fi',
+          'if ! command -v node >/dev/null 2>&1; then '
+          'echo "Primeira vez: instalando nodejs e dependencias '
+          '(demora um pouco)..."; pkg update; '
+          'pkg install -y nodejs ffmpeg git python yt-dlp; fi; '
+          'if [ ! -d node_modules ]; then '
+          'echo "Instalando as dependencias do bot..."; '
+          'npm install --no-bin-links; fi; '
+          'node index.js',
     );
   }
 
@@ -1378,7 +1385,9 @@ class _AbaTerminalState extends State<_AbaTerminal> {
                       TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               const Text(
-                'Ligue o bot aqui mesmo e abra outras sessoes. Com uma '
+                'Ligue o bot aqui mesmo, no ambiente embutido do app, '
+                'e abra outras sessoes. Na primeira vez ele prepara o '
+                'ambiente e instala as dependencias sozinho. Com uma '
                 'sessao ligada, a notificacao na barra mantem o bot '
                 'rodando mesmo saindo do app.',
                 style: TextStyle(color: kTextoFraco, height: 1.35),
