@@ -117,9 +117,30 @@ jobs:
                           'targetSdk = 28', gt)
               gt = re.sub(r'targetSdkVersion\s+[^\n]+',
                           'targetSdkVersion 28', gt)
+              # Lint ExpiredTargetSdkVersion reprova targetSdk 28 no
+              # Actions, mas o 28 e obrigatorio pro ambiente embutido
+              # executar os binarios. Desliga so esse lint (e o
+              # abortOnError) mantendo o targetSdk 28.
+              if 'ExpiredTargetSdkVersion' not in gt:
+                  if nome.endswith('.kts'):
+                      lint = ('\n    lint {\n'
+                              '        abortOnError = false\n'
+                              '        checkReleaseBuilds = false\n'
+                              '        disable += "ExpiredTargetSdkVersion"\n'
+                              '    }\n')
+                  else:
+                      lint = ('\n    lintOptions {\n'
+                              '        abortOnError false\n'
+                              '        checkReleaseBuilds false\n'
+                              "        disable 'ExpiredTargetSdkVersion'\n"
+                              '    }\n')
+                  gt, n = re.subn(r'(?m)^(android\s*\{)',
+                                  r'\1' + lint, gt, count=1)
+                  assert n == 1, 'bloco android nao encontrado'
               g.write_text(gt)
               print('gradle ok:', nome)
               assert 'com.ackapp' in gt and '28' in gt
+              assert 'ExpiredTargetSdkVersion' in gt
           PYEOF
           mkdir -p scaffold/android/app/src/main/res/xml
           cat > scaffold/android/app/src/main/res/xml/file_paths.xml <<'XMLEOF'

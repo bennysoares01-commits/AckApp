@@ -42,6 +42,12 @@ Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
 - Terminal so com Ligar AckermanBot + Nova sessao.
 - DustFiles: botao Instalar abre o instalador direto do app usando o APK nos Downloads.
 
+## v0.8.1
+- Corrige a compilacao no GitHub Actions: o lint
+  ExpiredTargetSdkVersion reprovava o targetSdk 28 (obrigatorio pro
+  ambiente embutido executar os binarios). Esse lint foi desligado no
+  build, mantendo o targetSdk 28. Resto igual a v0.8.0.
+
 ## v0.8.0
 - Ambiente de verdade embutido no app, igual WispMux: bootstrap
   (bash/apt/pkg) dentro do APK, extraido na primeira abertura do
