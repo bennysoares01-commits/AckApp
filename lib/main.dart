@@ -1249,6 +1249,8 @@ class _AbaTerminalState extends State<_AbaTerminal> {
   String _saida = '';
   Timer? _timer;
   int _contador = 0;
+  bool _reiniciando = false;
+  bool _atualizandoBot = false;
 
   @override
   void initState() {
@@ -1344,6 +1346,99 @@ class _AbaTerminalState extends State<_AbaTerminal> {
     );
   }
 
+
+  String get _pastaBot => widget.bot.pasta.path;
+
+  Future<void> _reiniciarBot() async {
+    if (_reiniciando) return;
+    setState(() => _reiniciando = true);
+    _aviso('Reiniciando o AckermanBot...');
+    try {
+      // Para a sessao do bot (se estiver ligada) e liga de novo na
+      // mesma sessao. Config, foto do menu e sessao do WhatsApp
+      // (QrCode) nao sao tocados.
+      try {
+        await _terminal.invokeMethod('stopSession', {'id': 'AckermanBot'});
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      if (!mounted) return;
+      await _ligarBot({'nome': 'AckermanBot', 'pasta': _pastaBot});
+    } finally {
+      if (mounted) setState(() => _reiniciando = false);
+    }
+  }
+
+  Future<void> _atualizarBot() async {
+    if (_atualizandoBot) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Atualizar o bot?'),
+        content: const Text(
+            'Baixa a versao nova do GitHub (igual ao update do bot). '
+            'Seu config, a foto do menu e a sessao do WhatsApp '
+            'continuam como estao. Se o bot estiver ligado, '
+            'reinicie ele depois que terminar.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Atualizar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _atualizandoBot = true);
+    _aviso('Atualizando o bot pelo GitHub...');
+    // Backup do que a pessoa personalizou, pull so avancando
+    // (ff-only) e restaura por cima. QrCode/sessao e dados nao
+    // entram no git e nao sao apagados.
+    final comando = 'echo "Atualizando o AckermanBot..."; '
+        'if [ ! -d .git ]; then '
+        'echo "Esta pasta nao veio do GitHub (sem .git). '
+        'Baixe o bot pelo GitHub pra atualizar por aqui."; '
+        'else '
+        'BK=\$(mktemp -d); '
+        'cp -f config.js "\$BK/config.js" 2>/dev/null; '
+        'mkdir -p "\$BK/media" "\$BK/dono"; '
+        'cp -f media/menu.jpg "\$BK/media/menu.jpg" 2>/dev/null; '
+        'cp -f dono/iabot.js "\$BK/dono/iabot.js" 2>/dev/null; '
+        'cp -f dono/subdonos.json "\$BK/dono/subdonos.json" 2>/dev/null; '
+        'git -c safe.directory=* checkout -- config.js media/menu.jpg '
+        '2>/dev/null; '
+        'if git -c safe.directory=* pull --ff-only origin main; then '
+        'cp -f "\$BK/config.js" config.js 2>/dev/null; '
+        'cp -f "\$BK/media/menu.jpg" media/menu.jpg 2>/dev/null; '
+        'cp -f "\$BK/dono/iabot.js" dono/iabot.js 2>/dev/null; '
+        'cp -f "\$BK/dono/subdonos.json" dono/subdonos.json 2>/dev/null; '
+        'if [ ! -d node_modules ]; then '
+        'echo "Instalando as dependencias..."; '
+        'npm install --no-bin-links; fi; '
+        'echo "Bot atualizado. Toque em Reiniciar bot pra usar a '
+        'versao nova."; '
+        'else '
+        'cp -f "\$BK/config.js" config.js 2>/dev/null; '
+        'cp -f "\$BK/media/menu.jpg" media/menu.jpg 2>/dev/null; '
+        'echo "Nao deu pra atualizar (sem internet ou mudanca local '
+        'conflitando). Nada foi apagado."; '
+        'fi; '
+        'rm -rf "\$BK"; '
+        'fi';
+    try {
+      // Sessao propria pra nao derrubar o bot que esta rodando.
+      try {
+        await _terminal.invokeMethod('stopSession', {'id': 'Atualizar bot'});
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await _novaSessao(
+          pasta: _pastaBot, nome: 'Atualizar bot', comando: comando);
+    } finally {
+      if (mounted) setState(() => _atualizandoBot = false);
+    }
+  }
+
   Future<void> _enviar() async {
     final id = _ativa;
     final texto = _entrada.text;
@@ -1370,77 +1465,113 @@ class _AbaTerminalState extends State<_AbaTerminal> {
   @override
   Widget build(BuildContext context) {
     final teclado = MediaQuery.of(context).viewInsets.bottom > 0;
+    // Cabecalho curto e botoes colados na tela do terminal, pra
+    // sobrar o maximo de altura pra saida do bot.
     return Column(
       children: [
-        Flexible(
-          fit: FlexFit.loose,
-          child: SingleChildScrollView(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 14, teclado ? 16 : 84, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+          child: Row(
             children: [
               const Text('Terminal',
                   style:
                       TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              const Text(
-                'Ligue o bot aqui mesmo, no ambiente embutido do app, '
-                'e abra outras sessoes. Na primeira vez ele prepara o '
-                'ambiente e instala as dependencias sozinho. Com uma '
-                'sessao ligada, a notificacao na barra mantem o bot '
-                'rodando mesmo saindo do app.',
-                style: TextStyle(color: kTextoFraco, height: 1.35),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () => _ligarBot({
-                      'nome': 'AckermanBot',
-                      'pasta': widget.bot.pasta.path,
-                    }),
-                    icon: const Icon(Icons.play_arrow),
-                    label: const Text('Ligar AckermanBot'),
+              const SizedBox(width: 8),
+              if (!teclado)
+                const Expanded(
+                  child: Text(
+                    'Bot ligado aqui continua rodando pela notificacao.',
+                    style: TextStyle(color: kTextoFraco, fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => _novaSessao(),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Nova sessao'),
-                  ),
-                ],
-              ),
-              if (_sessoes.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final id in _sessoes)
-                      ChoiceChip(
-                        label: Text(id),
-                        selected: id == _ativa,
-                        onSelected: (_) {
-                          setState(() {
-                            _ativa = id;
-                            _saida = '';
-                          });
-                          _atualizarSaida();
-                        },
-                      ),
-                  ],
                 ),
-              ],
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => _ligarBot({
+                  'nome': 'AckermanBot',
+                  'pasta': widget.bot.pasta.path,
+                }),
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('Ligar AckermanBot'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _novaSessao(),
+                icon: const Icon(Icons.add),
+                label: const Text('Nova sessao'),
+              ),
+            ],
+          ),
+        ),
+        if (_sessoes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final id in _sessoes)
+                    ChoiceChip(
+                      label: Text(id),
+                      selected: id == _ativa,
+                      onSelected: (_) {
+                        setState(() {
+                          _ativa = id;
+                          _saida = '';
+                        });
+                        _atualizarSaida();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        // Reiniciar e Atualizar colados na tela do terminal.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _reiniciando ? null : _reiniciarBot,
+                  icon: _reiniciando
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.restart_alt),
+                  label: const Text('Reiniciar bot'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _atualizandoBot ? null : _atualizarBot,
+                  icon: _atualizandoBot
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.system_update),
+                  label: const Text('Atualizar bot'),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
           child: Container(
-            margin: EdgeInsets.fromLTRB(16, 8, teclado ? 16 : 84, 8),
-            padding: const EdgeInsets.all(12),
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: Colors.black,
               borderRadius: BorderRadius.circular(14),
@@ -1456,14 +1587,15 @@ class _AbaTerminalState extends State<_AbaTerminal> {
                       _saida.isEmpty ? '...' : _saida,
                       style: const TextStyle(
                           fontFamily: 'monospace',
-                          fontSize: 12,
+                          fontSize: 12.5,
+                          height: 1.3,
                           color: Color(0xFFB7F7C5)),
                     ),
                   ),
           ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(16, 4, teclado ? 16 : 84, 14),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
           child: Row(
             children: [
               Expanded(
@@ -1473,6 +1605,7 @@ class _AbaTerminalState extends State<_AbaTerminal> {
                   decoration: const InputDecoration(
                     hintText: 'Digite o comando...',
                     border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                   onSubmitted: (_) => _enviar(),
                 ),

@@ -37,6 +37,19 @@ Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
   aviso amigavel e botao pra liberar; notificacao quando sai atualizacao
   nova do bot no GitHub (verificacao ao abrir e periodica, a cada 6h).
 
+## v0.9.0
+- Terminal com tela bem maior: cabecalho curto, saida ocupando
+  quase toda a altura e largura, campo de comando compacto.
+- Botao Reiniciar bot colado na tela do terminal: para a sessao
+  do AckermanBot e liga de novo, sem tocar em config, foto do
+  menu nem sessao do WhatsApp.
+- Botao Atualizar bot do lado: baixa a versao nova do GitHub
+  (pull --ff-only, igual ao update do bot) guardando e
+  restaurando config.js, media/menu.jpg, dono/iabot.js e
+  dono/subdonos.json; sessao (QrCode) e dados nao sao apagados.
+  Roda em sessao propria, sem derrubar o bot ligado; depois e
+  so tocar em Reiniciar bot.
+
 ## v0.7.0
 - Teclado acompanha o terminal (cabecalho e botoes flutuantes somem com o teclado aberto).
 - Terminal so com Ligar AckermanBot + Nova sessao.

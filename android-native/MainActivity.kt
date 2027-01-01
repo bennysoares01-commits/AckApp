@@ -618,7 +618,17 @@ object TerminalSessions {
         contexto = context.applicationContext
         val sessao = sessoes.remove(id)
         sessao?.cancelada = true
-        sessao?.processo?.destroy()
+        // destroyForcibly garante que o node do bot morre junto no
+        // reiniciar, sem ficar processo orfao segurando a sessao.
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                sessao?.processo?.destroyForcibly()
+            } else {
+                sessao?.processo?.destroy()
+            }
+        } catch (_: Exception) {
+            try { sessao?.processo?.destroy() } catch (_: Exception) {}
+        }
         atualizarServico()
     }
 
