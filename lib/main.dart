@@ -436,49 +436,6 @@ class _TelaPrincipalState extends State<TelaPrincipal>
     );
   }
 
-  Future<void> _mostrarDustFiles() async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('DustFiles v3.7.0'),
-        content: const Text(
-          'Gerenciador de arquivos e editor de codigo do Benny, com '
-          'DustRadio e DustMusic. Toque em Instalar: se o APK do '
-          'DustFiles ja estiver nos Downloads, o instalador abre '
-          'direto daqui.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Fechar'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              Navigator.pop(context);
-              _aviso('Procurando o APK do DustFiles...');
-              try {
-                final r = await const MethodChannel('ackapp/files')
-                    .invokeMethod<String>('installDustFiles');
-                if (r == 'ok') {
-                  _aviso('Abrindo o instalador do DustFiles...');
-                } else if (r == 'permissao') {
-                  _aviso('Libere instalar apps pelo AckApp e toque de novo.');
-                } else {
-                  _aviso('APK do DustFiles nao encontrado nos Downloads. '
-                      'Baixe o DustFiles-APK no GitHub Actions uma vez e '
-                      'depois instale direto por aqui.');
-                }
-              } catch (_) {
-                _aviso('Nao deu pra abrir o instalador.');
-              }
-            },
-            icon: const Icon(Icons.install_mobile),
-            label: const Text('Instalar DustFiles'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final bot = _bot;
@@ -510,13 +467,6 @@ class _TelaPrincipalState extends State<TelaPrincipal>
                   ),
                   const SizedBox(height: 10),
                 ],
-                _botaoFlutuante(
-                  icone: Icons.folder,
-                  rotulo: 'DustFiles',
-                  cor: kAzul,
-                  aoTocar: _mostrarDustFiles,
-                ),
-                const SizedBox(height: 10),
                 _botaoFlutuante(
                   icone: Icons.campaign,
                   rotulo: 'Canal',

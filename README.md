@@ -37,6 +37,10 @@ Versao 0.6.0. O APK e compilado pelo GitHub Actions (artefato AckApp-APK).
   aviso amigavel e botao pra liberar; notificacao quando sai atualizacao
   nova do bot no GitHub (verificacao ao abrir e periodica, a cada 6h).
 
+## v0.9.1
+- Bolinha flutuante do DustFiles removida a pedido do Benny.
+  Restam GitHub (sem o bot), Canal e Chave.
+
 ## v0.9.0
 - Terminal com tela bem maior: cabecalho curto, saida ocupando
   quase toda a altura e largura, campo de comando compacto.
